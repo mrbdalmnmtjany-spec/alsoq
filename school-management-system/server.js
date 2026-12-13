@@ -1,5 +1,6 @@
 const express = require("express");
 const session = require("express-session");
+const FileStore = require("session-file-store")(session);
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const bcrypt = require("bcryptjs");
@@ -12,10 +13,11 @@ const app = express();
 const ROOT = __dirname;
 const DATA = path.join(ROOT, "data");
 const BACKUPS = path.join(ROOT, "backups");
+const SESSIONS = path.join(DATA, "sessions");
 const CERTS = path.join(ROOT, "certs");
 const PORT = Number(process.env.PORT || 3000);
 
-for (const dir of [DATA, BACKUPS]) fs.mkdirSync(dir, { recursive: true });
+for (const dir of [DATA, BACKUPS, SESSIONS]) fs.mkdirSync(dir, { recursive: true });
 
 const files = {
   students: path.join(DATA, "students.json"),
@@ -70,14 +72,24 @@ function validText(value, max = 120) {
 }
 
 app.disable("x-powered-by");
+// Render terminates HTTPS at its proxy; trust the single proxy hop.
+app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "1mb" }));
+const sessionStore = new FileStore({
+  path: SESSIONS,
+  ttl: 8 * 60 * 60,
+  retries: 0,
+  reapInterval: -1
+});
+
 app.use(session({
   name: "school.sid",
   secret: process.env.SESSION_SECRET || "change-this-session-secret-before-use",
   resave: false,
   saveUninitialized: false,
-  cookie: { httpOnly: true, sameSite: "strict", secure: false, maxAge: 8 * 60 * 60 * 1000 }
+  store: sessionStore,
+  cookie: { httpOnly: true, sameSite: "lax", secure: "auto", maxAge: 8 * 60 * 60 * 1000 }
 }));
 app.use("/api/login", rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }));
 
@@ -90,7 +102,10 @@ app.post("/api/login", (req, res) => {
   req.session.regenerate(err => {
     if (err) return res.status(500).json({ error: "تعذر إنشاء الجلسة." });
     req.session.admin = true;
-    res.json({ ok: true });
+    req.session.save(saveErr => {
+      if (saveErr) return res.status(500).json({ error: "تعذر حفظ جلسة الدخول." });
+      res.json({ ok: true });
+    });
   });
 });
 app.post("/api/logout", requireAuth, (req, res) => req.session.destroy(() => res.json({ ok: true })));
