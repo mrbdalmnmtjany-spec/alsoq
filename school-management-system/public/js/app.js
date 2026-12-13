@@ -4,9 +4,18 @@ const titles = { dashboard:"لوحة التحكم", students:"إدارة الط�
 const money = n => `${Number(n||0).toLocaleString("ar")} ${state.settings.currency || "جنيه"}`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(url, options={}) {
-  const res = await fetch(url, { ...options, headers: { "Content-Type":"application/json", ...(options.headers||{}) } });
-  if (res.status === 401) { showLogin(); throw new Error("انتهت الجلسة، سجل الدخول مجدداً."); }
+  const res = await fetch(url, {
+    ...options,
+    credentials: "same-origin",
+    headers: { "Content-Type":"application/json", ...(options.headers||{}) }
+  });
   const data = await res.json().catch(()=>({}));
+  // A 401 from /api/login means the credentials were rejected, not that a
+  // previously authenticated session expired. Preserve the server message.
+  if (res.status === 401 && url !== "/api/login") {
+    showLogin();
+    throw new Error("انتهت الجلسة، سجل الدخول مجدداً.");
+  }
   if (!res.ok) throw new Error(data.error || "حدث خطأ.");
   return data;
 }
